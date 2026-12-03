@@ -1,0 +1,1 @@
+-- Manifest schema. Implemented in T04.
