@@ -1,0 +1,34 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+.pytest_cache/
+dist/
+build/
+
+# Never commit photo data, manifests, logs or device info
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+logs/
+data/
+*.heic
+*.HEIC
+*.mov
+*.MOV
+*.jpg
+*.JPG
+*.jpeg
+*.JPEG
+*.png
+*.PNG
+*.aae
+*.AAE
+*.mp4
+*.MP4
+
+# Local env
+.env
