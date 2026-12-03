@@ -1,4 +1,4 @@
-"""Command line interface (T10): scan, plan, copy, verify, adopt, status.
+"""Command line interface (T10): scan, plan, copy, verify, adopt, reconcile, status.
 
 Exit codes: 0 ok, 1 failure (copy/verify/gate failure on a chunk or item), 2 usage error
 (argparse), 3 session halted by the full-quality gate, 4 device unavailable.
@@ -30,6 +30,7 @@ from ios_sync.engine.chunks import plan_chunks
 from ios_sync.engine.copy import copy_unit
 from ios_sync.engine.meta import IMAGE_EXTS, capture_date
 from ios_sync.engine.pairing import group_units
+from ios_sync.engine.reconcile import reconcile
 from ios_sync.manifest.db import Manifest
 from ios_sync.types import (
     AdoptReport,
@@ -334,6 +335,7 @@ def build_parser() -> argparse.ArgumentParser:
         c = sub.add_parser(name, help=text)
         c.add_argument("--chunk", required=True, metavar="ID")
     sub.add_parser("adopt", help="index the adopted archive and match it to the phone (report)")
+    sub.add_parser("reconcile", help="rescan the phone after deleting; confirm or alert")
     sub.add_parser("status", help="item counts per state and per chunk")
     return p
 
@@ -352,6 +354,17 @@ def _print_adopt(report: AdoptReport, indexed: int) -> None:
     print(f"possible (name+size+date, NOT verified): {len(report.possible)}")
     print(f"laptop only: {len(report.laptop_only)}")
     print("note: ADOPTED state transition is not available; this is a report only")
+
+
+def print_red_alert(alerts: Sequence[str]) -> None:
+    bar = "!" * 70
+    print(bar, file=sys.stderr)
+    print("RED ALERT: items are gone from the phone but were NOT confirmed safe.", file=sys.stderr)
+    print("Open Photos > Albums > Recently Deleted NOW and restore these items", file=sys.stderr)
+    print("(iOS keeps them for 30 days). Then rescan and re-verify.", file=sys.stderr)
+    print(bar, file=sys.stderr)
+    for p in alerts:
+        print(f"  RESTORE: {p}", file=sys.stderr)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -412,6 +425,17 @@ def main(argv: Sequence[str] | None = None) -> int:
         if cmd == "adopt":
             n = index_archive(cfg.adopt_root, manifest)
             _print_adopt(match_device(device, manifest), n)
+            return EXIT_OK
+        if cmd == "reconcile":
+            rep = reconcile(device, manifest, cfg.archive_root)
+            print(f"confirmed deleted: {len(rep.confirmed)}")
+            for p in rep.confirmed:
+                print(f"  {p}")
+            print(f"still on phone: {len(rep.still_present)}")
+            print(f"alerts: {len(rep.alerts)}")
+            if rep.alerts:
+                print_red_alert(rep.alerts)
+                return EXIT_FAILURE
             return EXIT_OK
         return EXIT_FAILURE  # unreachable: argparse enforces the command
     finally:
