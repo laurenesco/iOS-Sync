@@ -39,11 +39,10 @@ def assert_loopback(host: str) -> None:
 
 
 def reconcile_hook(device: Device, manifest: Manifest, cfg: Config) -> ReconcileReport:
-    """HOOK FOR T13: the orchestrator wires ios_sync.engine.reconcile.reconcile in here.
+    """Rescan the phone and reconcile (PLAN.md section 7, step 5)."""
+    from ios_sync.engine.reconcile import reconcile
 
-    Until then it raises NotImplementedError and POST /api/reconcile answers 501.
-    """
-    raise NotImplementedError("rescan/reconcile is not wired yet (T13)")
+    return reconcile(device, manifest, cfg.archive_root)
 
 
 def _free_space(path: Path) -> int | None:

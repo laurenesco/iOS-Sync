@@ -25,6 +25,7 @@ where = ["src"]
 
 [tool.setuptools.package-data]
 "ios_sync.manifest" = ["schema.sql"]
+"ios_sync.web" = ["static/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

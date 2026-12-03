@@ -14,7 +14,7 @@ from ios_sync.engine import copy as copy_mod
 from ios_sync.engine import gate
 from ios_sync.types import ItemState
 from ios_sync.web import app as web_app
-from ios_sync.web import assert_loopback, create_app, reconcile_hook
+from ios_sync.web import assert_loopback, create_app
 from ios_sync.web import runner as runner_mod
 
 
@@ -221,9 +221,11 @@ def test_events_api(client) -> None:
     assert {e["kind"] for e in only["events"]} == {"scan"}
 
 
-def test_reconcile_placeholder_501(client) -> None:
+def test_reconcile_endpoint_runs_engine(client) -> None:
     r = client.post("/api/reconcile")
-    assert r.status_code == 501 and "not wired" in r.json()["message"]
+    body = r.json()
+    assert r.status_code == 200
+    assert body["ok"] is True and body["alerts"] == []
 
 
 def test_reconcile_hook_is_pluggable(client, monkeypatch) -> None:
@@ -232,8 +234,6 @@ def test_reconcile_hook_is_pluggable(client, monkeypatch) -> None:
     monkeypatch.setattr(web_app, "reconcile_hook", lambda d, m, c: ReconcileReport(alerts=["x"]))
     r = client.post("/api/reconcile")
     assert r.status_code == 200 and r.json()["alerts"] == ["x"]
-    with pytest.raises(NotImplementedError):
-        reconcile_hook(None, None, None)  # type: ignore[arg-type]
 
 
 def test_no_delete_endpoints(client) -> None:
@@ -304,3 +304,4 @@ def test_thumbnail_size_capped(client) -> None:
     good = client.app.state.manifest.chunk_items(chunk)[0].dest_path
     r = client.get("/api/thumb", params={"path": good, "size": 100000})
     assert max(Image.open(BytesIO(r.content)).size) <= 256
+
