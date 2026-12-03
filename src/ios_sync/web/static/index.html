@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ios-sync</title>
+<style>
+  body { font: 15px system-ui, sans-serif; margin: 0; background: #f6f6f7; color: #1c1c1e; }
+  header { background: #1c1c1e; color: #fff; padding: 10px 20px; display: flex; gap: 16px; }
+  header a { color: #cfe3ff; cursor: pointer; text-decoration: none; }
+  main { padding: 20px; max-width: 1100px; margin: auto; }
+  section { background: #fff; border-radius: 8px; padding: 16px; margin-bottom: 16px; }
+  button { padding: 6px 12px; margin: 2px; cursor: pointer; }
+  table { border-collapse: collapse; width: 100%; }
+  td, th { text-align: left; padding: 4px 8px; border-bottom: 1px solid #eee; }
+  .ok { color: #1a7f37; } .bad { color: #c62828; font-weight: 600; }
+  .grid { display: flex; flex-wrap: wrap; gap: 6px; }
+  .grid figure { margin: 0; width: 110px; font-size: 11px; word-break: break-all; }
+  .grid img { width: 110px; height: 110px; object-fit: cover; background: #ddd; }
+  progress { width: 100%; }
+  pre { white-space: pre-wrap; }
+</style>
+</head>
+<body>
+<header><strong>ios-sync</strong>
+  <a data-v="preflight">Pre-flight</a><a data-v="chunks">Chunks</a>
+  <a data-v="events">Event log</a><a data-v="reconcile">Rescan</a></header>
+<main id="view"></main>
+<script src="/static/app.js"></script>
+</body>
+</html>
