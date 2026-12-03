@@ -2,7 +2,7 @@
 
 A local tool for moving photos and videos off an iPhone onto a Windows laptop at full original quality, in verified chunks. Phone copies are cleared only after the laptop copies are proven safe.
 
-**Status:** planning. See [PLAN.md](PLAN.md).
+**Status:** engine, CLI and local web UI built and tested against a fake device. The real iPhone adapter (T11) and the pilot run (T14) need the physical phone. See [PLAN.md](PLAN.md) and [docs/TASKS.md](docs/TASKS.md).
 
 ## Principles
 - Full-quality originals only. Any sign of conversion or compression stops the run.
