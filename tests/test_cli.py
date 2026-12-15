@@ -111,10 +111,16 @@ def test_convert_to_jpeg_scan_halts(env, capsys) -> None:
     assert len(manifest_of(tmp_path).list_items()) == before
 
 
-def test_no_real_device(tmp_path: Path, capsys) -> None:
+def test_no_real_device(tmp_path: Path, capsys, monkeypatch) -> None:
+    from ios_sync.device import real
+
+    def no_phone(*args: object, **kwargs: object) -> None:
+        raise real.DeviceDisconnected("No iPhone found. Check the cable.")
+
+    monkeypatch.setattr(real, "RealDevice", no_phone)  # never touch a real phone in tests
     rc = main(["--data-dir", str(tmp_path / "data"), "scan"])
     assert rc == 4
-    assert "real device adapter not available yet" in capsys.readouterr().err
+    assert "No iPhone found" in capsys.readouterr().err
 
 
 def test_adopt_report(env, capsys) -> None:

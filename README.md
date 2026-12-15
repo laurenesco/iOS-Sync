@@ -2,7 +2,7 @@
 
 A local tool for moving photos and videos off an iPhone onto a Windows laptop at full original quality, in verified chunks. Phone copies are cleared only after the laptop copies are proven safe.
 
-**Status:** engine, CLI and local web UI built and tested against a fake device. The real iPhone adapter (T11) and the pilot run (T14) need the physical phone. See [PLAN.md](PLAN.md) and [docs/TASKS.md](docs/TASKS.md).
+**Status:** engine, CLI, local web UI and the real iPhone adapter (AFC, read-only) are built. Next is the pilot run (T14) on a small chunk. See [PLAN.md](PLAN.md) and [docs/TASKS.md](docs/TASKS.md).
 
 ## Principles
 - Full-quality originals only. Any sign of conversion or compression stops the run.
@@ -23,8 +23,12 @@ python -m ruff check .
 
 ## User guide
 
-### Current limitation
-The real iPhone adapter is not built yet (task T11, blocked on the device-access spike). Until then, every command needs `--fake-device <folder>`, where the folder contains a `DCIM/` tree and stands in for the phone. This lets you try the whole workflow safely. To use the tool on a real phone, first run the spikes in [spikes/RUNBOOK.md](spikes/RUNBOOK.md) and record the result in [docs/decisions/0001-device-access.md](docs/decisions/0001-device-access.md).
+### Using a real iPhone
+Leave `--fake-device` off and the tool talks to the phone over USB (AFC, read-only). Before you run anything:
+- Plug in the cable, unlock the phone, keep the screen awake, and tap **Trust** if asked.
+- Set **Settings > Photos > Transfer to Mac or PC** to **Keep Originals**.
+
+The tool tells you if the phone is locked, not trusted or disconnected. It only ever reads; there is no code path that deletes from the phone. Use `--fake-device <folder>` (a folder with a `DCIM/` tree) to try the workflow safely first. Why AFC was chosen: [docs/decisions/0001-device-access.md](docs/decisions/0001-device-access.md).
 
 ### Setup
 ```
