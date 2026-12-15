@@ -50,7 +50,7 @@ _HEIC_EXTS = {".heic", ".heif", ".hevc"}
 
 
 class DeviceUnavailable(RuntimeError):
-    """No usable device (the real adapter is T11 and does not exist yet)."""
+    """No usable device (not connected, locked, or not trusted). The message says what to do."""
 
 
 # --------------------------------------------------------------------------- helpers
@@ -60,9 +60,12 @@ def open_device(
     fake_device: Path | None, *, convert_to_jpeg: bool = False
 ) -> Device:  # public: reused by T12/T13
     if fake_device is None:
-        raise DeviceUnavailable(
-            "real device adapter not available yet (T11). Use --fake-device <dir> for now."
-        )
+        from ios_sync.device.real import DeviceError, RealDevice  # lazy: needs pymobiledevice3
+
+        try:
+            return RealDevice()
+        except DeviceError as exc:
+            raise DeviceUnavailable(str(exc)) from exc
     return FakeDevice(Path(fake_device), convert_to_jpeg=convert_to_jpeg)
 
 

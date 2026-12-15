@@ -12,6 +12,7 @@ dependencies = [
     "uvicorn",
     "pillow",
     "pillow-heif",
+    "pymobiledevice3",
 ]
 
 [project.optional-dependencies]
