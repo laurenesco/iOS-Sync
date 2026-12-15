@@ -359,3 +359,64 @@ def test_dead_connection_is_replaced(cfg: Config, phone: Path) -> None:
         assert c.get("/api/preflight").json()["device_connected"]  # reconnected
         assert len(_CountingDevice.made) == 2
         assert _CountingDevice.made[0].closed and not _CountingDevice.made[1].closed
+
+
+def wait_scan(client, timeout: float = 30.0) -> dict:
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        snap = client.get("/api/scan/progress").json()
+        if snap["status"] in ("done", "failed"):
+            return snap
+        time.sleep(0.05)
+    raise AssertionError("scan did not finish")
+
+
+def test_scan_job_reports_progress_and_result(client) -> None:
+    assert client.get("/api/scan/progress").json()["status"] == "idle"
+    assert client.post("/api/scan/start").json() == {"started": True}
+    snap = wait_scan(client)
+    assert snap["status"] == "done" and snap["error"] is None
+    assert snap["phase"] == "dating" and snap["done"] == snap["total"]  # ended at 100%
+    assert snap["result"]["ok"] and snap["result"]["chunks"]
+    assert snap["result"]["units"] > 0
+
+
+def test_scan_after_job_finds_nothing_new_to_plan(client) -> None:
+    client.post("/api/scan/start")
+    job = wait_scan(client)["result"]
+    again = client.post("/api/scan").json()  # the older blocking endpoint still works
+    assert again["units"] == job["units"] and again["new_items"] == 0
+    assert again["chunks"] == {}  # everything was already planned by the job
+
+
+def test_scan_job_gate_halt_is_reported(cfg: Config, phone: Path) -> None:
+    with TestClient(create_app(cfg, lambda: FakeDevice(phone))) as c:
+        c.post("/api/scan/start")
+        assert wait_scan(c)["result"]["ok"]  # history now contains HEIC
+    with TestClient(create_app(cfg, lambda: FakeDevice(phone, convert_to_jpeg=True))) as c:
+        c.post("/api/scan/start")
+        snap = wait_scan(c)
+        assert snap["status"] == "done" and snap["result"]["ok"] is False
+        assert snap["result"]["reasons"]
+
+
+def test_scan_job_failure_is_reported(cfg: Config) -> None:
+    def boom():
+        raise RuntimeError("phone locked")
+
+    with TestClient(create_app(cfg, boom)) as c:
+        c.post("/api/scan/start")
+        snap = wait_scan(c)
+    assert snap["status"] == "failed" and "phone locked" in snap["error"]
+
+
+def test_scan_job_only_runs_once_at_a_time() -> None:
+    job = web_app.ScanJob()
+    assert job.begin() is True
+    assert job.begin() is False  # already running
+    job.update("dating", 50, 100)
+    snap = job.snapshot()
+    assert snap["status"] == "running" and snap["done"] == 50 and snap["total"] == 100
+    assert snap["eta_seconds"] is not None
+    job.finish({"ok": True})
+    assert job.begin() is True  # can start again after it finishes

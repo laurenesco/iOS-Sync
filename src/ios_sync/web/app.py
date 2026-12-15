@@ -13,6 +13,7 @@ import json
 import shutil
 import sqlite3
 import threading
+import time
 from collections import Counter
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import asynccontextmanager
@@ -129,6 +130,65 @@ class SharedDevice:
                 pass
 
 
+class ScanJob:
+    """Scan + plan running in the background, with progress the page can poll."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._reset()
+
+    def _reset(self) -> None:
+        self.status = "idle"  # idle | running | done | failed
+        self.phase = ""
+        self.done = 0
+        self.total: int | None = None
+        self.started = 0.0
+        self.phase_started = 0.0
+        self.result: dict | None = None
+        self.error: str | None = None
+
+    def begin(self) -> bool:
+        with self._lock:
+            if self.status == "running":
+                return False
+            self._reset()
+            self.status = "running"
+            self.started = self.phase_started = time.monotonic()
+            return True
+
+    def update(self, phase: str, done: int, total: int | None) -> None:
+        with self._lock:
+            if phase != self.phase:
+                self.phase, self.phase_started = phase, time.monotonic()
+            self.done, self.total = done, total
+
+    def finish(self, result: dict) -> None:
+        with self._lock:
+            self.result, self.status = result, "done"
+
+    def fail(self, message: str) -> None:
+        with self._lock:
+            self.error, self.status = message, "failed"
+
+    def snapshot(self) -> dict:
+        with self._lock:
+            now = time.monotonic()
+            elapsed = now - self.started if self.started else 0.0
+            eta = None
+            if self.status == "running" and self.total and self.done >= 20:
+                eta = (now - self.phase_started) / self.done * (self.total - self.done)
+            return {
+                "status": self.status,
+                "phase": self.phase,
+                "done": self.done,
+                "total": self.total,
+                "elapsed_seconds": round(elapsed),
+                "eta_seconds": None if eta is None else round(eta),
+                "result": self.result,
+                "error": self.error,
+            }
+
+
 def create_app(
     cfg: Config,
     device_factory: Callable[[], Device],
@@ -206,6 +266,40 @@ def create_app(
         state["keep_originals_confirmed"] = value
         manifest.log_event("keep_originals_confirmed", {"confirmed": value})
         return {"keep_originals_confirmed": value}
+
+    scan_job = ScanJob()
+
+    def run_scan_job() -> None:
+        try:
+            device = shared()
+            s = cli.run_scan(device, manifest, progress=scan_job.update)
+            if not s.ok:
+                scan_job.finish({"ok": False, "reasons": s.reasons})
+                return
+            p = cli.run_plan(device, manifest, cfg, listing=s.listing, progress=scan_job.update)
+            scan_job.finish(
+                {
+                    "ok": not p.errors,
+                    "files": s.files,
+                    "units": s.units,
+                    "new_items": s.new_items,
+                    "chunks": p.chunks,
+                    "errors": p.errors,
+                }
+            )
+        except Exception as exc:  # noqa: BLE001 - report any failure on the page
+            scan_job.fail(str(exc))
+
+    @app.post("/api/scan/start")
+    def scan_start() -> dict:
+        if not scan_job.begin():
+            return {"started": False, "already_running": True}
+        threading.Thread(target=run_scan_job, name="ios-sync-scan", daemon=True).start()
+        return {"started": True}
+
+    @app.get("/api/scan/progress")
+    def scan_progress() -> dict:
+        return scan_job.snapshot()
 
     @app.post("/api/scan")
     def scan() -> dict:

@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 from tests.fixtures.make_samples import make_device_tree
 
+from ios_sync import cli
 from ios_sync.cli import main
 from ios_sync.engine import copy as copy_mod
 from ios_sync.engine import gate
@@ -150,3 +151,21 @@ def test_copy_halts_on_truncated_item(env) -> None:
         for i in m.chunk_items("2024-06")
         if i.unit_id == bad.unit_id
     )
+
+
+def test_scan_and_plan_report_progress(env) -> None:
+    from ios_sync.config import load_config
+
+    tmp_path, phone, tree, common = env
+    cfg = load_config({"data_dir": tmp_path / "data", "archive_root": tmp_path / "archive"})
+    from ios_sync.device.fake import FakeDevice
+    from ios_sync.manifest.db import Manifest
+
+    seen: list[tuple[str, int, int | None]] = []
+    dev = FakeDevice(phone)
+    m = Manifest(cfg.manifest_path)
+    s = cli.run_scan(dev, m, progress=lambda *a: seen.append(a))
+    assert s.ok and s.listing and seen[-1] == ("listing", s.files, None)
+    seen.clear()
+    cli.run_plan(dev, m, cfg, listing=s.listing, progress=lambda *a: seen.append(a))
+    assert seen[0][0] == "dating" and seen[-1][1] == seen[-1][2]  # finishes at total

@@ -30,14 +30,56 @@ async function preflight() {
       Settings &gt; Photos &gt; Transfer to Mac or PC is set to <b>Keep Originals</b></label>
     <p><button id="scan">Scan and plan chunks</button></p><pre id="scanout"></pre></section>`;
   document.getElementById("keep").onchange = (e) => post("/api/preflight/confirm", { confirmed: e.target.checked });
-  document.getElementById("scan").onclick = async (e) => {
-    const btn = e.target, out = document.getElementById("scanout");
-    btn.disabled = true;
-    out.innerHTML = `<span class="spin"></span> Please wait... scanning the phone and planning chunks (about a minute). Do not unplug it.`;
-    const r = await post("/api/scan");
-    btn.disabled = false;
-    out.textContent = JSON.stringify(r.body, null, 2);
+  document.getElementById("scan").onclick = async () => {
+    document.getElementById("scan").disabled = true;
+    await post("/api/scan/start");
+    watchScan();
   };
+  watchScan(); // reattach if a scan is already running (or just finished) after a page reload
+}
+
+const fmtDur = (sec) => {
+  if (sec == null) return "estimating...";
+  const m = Math.floor(sec / 60), s = sec % 60;
+  return m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : m ? `${m} min ${s} s` : `${s} s`;
+};
+const num = (n) => Number(n).toLocaleString();
+let scanTimer = null;
+
+function scanResultHtml(r) {
+  if (!r.ok && r.reasons) {
+    return `<p class="bad">Stopped by the quality gate. Nothing was recorded.</p><ul>${r.reasons.map((x) => `<li class="bad">${esc(x)}</li>`).join("")}</ul>`;
+  }
+  const chunkRows = Object.entries(r.chunks || {}).sort().map(([id, n]) => `<tr><td>${esc(id)}</td><td>${n}</td></tr>`).join("");
+  const errs = (r.errors || []).length ? `<p class="bad">${r.errors.length} unit(s) could not be dated and were left out:</p><pre>${esc(r.errors.slice(0, 20).join("\n"))}</pre>` : "";
+  return `<p class="ok"><b>Done.</b> ${num(r.files)} files in ${num(r.units)} units, planned into ${Object.keys(r.chunks || {}).length} chunks.</p>${errs}
+    <table><tr><th>Chunk</th><th>Units</th></tr>${chunkRows}</table><p>Open <b>Chunks</b> to pick one.</p>`;
+}
+
+async function watchScan() {
+  const out = document.getElementById("scanout"), btn = document.getElementById("scan");
+  if (!out) return;
+  clearTimeout(scanTimer);
+  const { body: p } = await api("/api/scan/progress");
+  if (!p || p.status === "idle") { btn.disabled = false; return; }
+  if (p.status === "running") {
+    btn.disabled = true;
+    const known = p.total != null;
+    const pct = known && p.total ? Math.round((p.done / p.total) * 100) : null;
+    const step = p.phase === "listing" ? "Step 1 of 2: reading the phone's file list" : "Step 2 of 2: reading capture dates to plan chunks";
+    const count = p.phase === "listing" ? `${num(p.done)} files found so far` : `${num(p.done)} of ${num(p.total)} units (${pct}%)`;
+    const eta = p.phase === "dating" ? ` &middot; about ${fmtDur(p.eta_seconds)} left (rough estimate)` : "";
+    out.innerHTML = `<p><b>${step}</b></p>
+      <progress max="1" ${known ? `value="${p.done / (p.total || 1)}"` : ""}></progress>
+      <p>${count} &middot; ${fmtDur(p.elapsed_seconds)} elapsed${eta}</p>
+      <p>Please wait and do not unplug or lock the phone. You can reload this page; the scan keeps going.</p>`;
+    scanTimer = setTimeout(watchScan, 1000);
+    return;
+  }
+  btn.disabled = false;
+  out.innerHTML = p.status === "failed"
+    ? `<p class="bad">Scan failed: ${esc(p.error)}</p>`
+    : scanResultHtml(p.result || {});
 }
 
 async function chunks() {

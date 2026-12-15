@@ -17,7 +17,7 @@ import hashlib
 import sys
 import tempfile
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
@@ -41,6 +41,9 @@ from ios_sync.types import (
     ItemState,
     Unit,
 )
+
+# progress(phase, done, total): total is None when unknown (for example while listing).
+Progress = Callable[[str, int, int | None], None]
 
 EXIT_OK = 0
 EXIT_FAILURE = 1
@@ -78,8 +81,16 @@ def history_has_heic(manifest: Manifest) -> bool:
     return any(Path(p).suffix.lower() in _HEIC_EXTS for p, _s, _z in manifest.list_adopted())
 
 
-def run_preflight(device: Device, manifest: Manifest) -> tuple[list[DeviceFile], GateResult]:
-    listing = list(device.list_files())
+def run_preflight(
+    device: Device, manifest: Manifest, progress: Progress | None = None
+) -> tuple[list[DeviceFile], GateResult]:
+    listing: list[DeviceFile] = []
+    for f in device.list_files():
+        listing.append(f)
+        if progress and len(listing) % 100 == 0:
+            progress("listing", len(listing), None)
+    if progress:
+        progress("listing", len(listing), None)
     result = gate.preflight(listing, history_has_heic(manifest))
     if not result.ok:
         manifest.log_event("gate_halt", {"stage": "preflight", "reasons": result.reasons})
@@ -96,10 +107,11 @@ class ScanResult:
     units: int = 0
     new_items: int = 0
     reasons: list[str] = field(default_factory=list)
+    listing: list[DeviceFile] = field(default_factory=list, repr=False, compare=False)
 
 
-def run_scan(device: Device, manifest: Manifest) -> ScanResult:
-    listing, result = run_preflight(device, manifest)
+def run_scan(device: Device, manifest: Manifest, progress: Progress | None = None) -> ScanResult:
+    listing, result = run_preflight(device, manifest, progress)
     if not result.ok:
         return ScanResult(False, files=len(listing), reasons=result.reasons)
     units = group_units(listing)
@@ -107,7 +119,7 @@ def run_scan(device: Device, manifest: Manifest) -> ScanResult:
     manifest.upsert_discovered(units)
     new = len(manifest.list_items()) - before
     manifest.log_event("scan", {"files": len(listing), "units": len(units), "new_items": new})
-    return ScanResult(True, files=len(listing), units=len(units), new_items=new)
+    return ScanResult(True, files=len(listing), units=len(units), new_items=new, listing=listing)
 
 
 # --------------------------------------------------------------------------- plan
@@ -160,21 +172,36 @@ class PlanResult:
     errors: list[str] = field(default_factory=list)
 
 
-def run_plan(device: Device, manifest: Manifest, cfg: Config) -> PlanResult:
-    units = group_units(device.list_files())
+def run_plan(
+    device: Device,
+    manifest: Manifest,
+    cfg: Config,
+    *,
+    listing: list[DeviceFile] | None = None,
+    progress: Progress | None = None,
+) -> PlanResult:
+    """Assign units to chunks. Pass ``listing`` (from the scan) to avoid listing the phone again."""
+    units = group_units(listing if listing is not None else device.list_files())
     manifest.upsert_discovered(units)
     result = PlanResult()
-    dated: list[tuple[Unit, CaptureDate]] = []
-    work = cfg.data_dir / "tmp"
+    todo: list[Unit] = []
     for unit in units:
         members = [manifest.get_item(f.path) for f in unit.files]
         if any(m is not None and m.chunk_id for m in members):
             result.skipped_planned += 1
-            continue
+        else:
+            todo.append(unit)
+    dated: list[tuple[Unit, CaptureDate]] = []
+    work = cfg.data_dir / "tmp"
+    for i, unit in enumerate(todo):
+        if progress:
+            progress("dating", i, len(todo))
         try:
             dated.append((unit, unit_capture_date(device, unit, work)))
         except (OSError, ValueError) as exc:
             result.errors.append(f"{unit.files[0].path}: cannot determine date ({exc})")
+    if progress:
+        progress("dating", len(todo), len(todo))
     for chunk in plan_chunks(dated, cfg.chunk_max_files, cfg.chunk_max_bytes):
         for unit in chunk.units:
             manifest.assign_chunk(unit.unit_id, chunk.chunk_id)
