@@ -76,6 +76,11 @@ def test_index_and_static(client) -> None:
     assert client.get("/static/..%2Fapp.py").status_code == 404
 
 
+def test_page_and_script_are_never_cached(client) -> None:
+    for url in ("/", "/static/app.js"):
+        assert client.get(url).headers["cache-control"] == "no-store"
+
+
 def test_preflight_api(client, cfg) -> None:
     p = client.get("/api/preflight").json()
     assert p["device_connected"] and p["gate_ok"] and p["files_on_phone"] > 0
