@@ -69,11 +69,23 @@ class FolderSource:
                 yield block
 
 
+_LOOP = None
+
+
 def _resolve(value):
+    """Run awaitables on ONE persistent event loop.
+
+    Newer pymobiledevice3 versions are async and tie the device connection to the loop that
+    opened it, so a fresh asyncio.run() per call breaks with "Event loop is closed".
+    """
     if inspect.isawaitable(value):
         import asyncio
 
-        return asyncio.run(value)
+        global _LOOP
+        if _LOOP is None:
+            _LOOP = asyncio.new_event_loop()
+            asyncio.set_event_loop(_LOOP)
+        return _LOOP.run_until_complete(value)
     return value
 
 

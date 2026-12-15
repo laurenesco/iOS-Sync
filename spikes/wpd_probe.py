@@ -21,6 +21,25 @@ from pathlib import Path
 from afc_probe import FORBIDDEN_OUT, FolderSource, probe  # sibling file in spikes/
 
 
+def call_with_key(modules, guid, pid, fn, *lead, trail=()):
+    """Call fn(*lead, &PROPERTYKEY, *trail), trying the struct class from each comtypes module.
+
+    PortableDeviceApi and PortableDeviceTypes each define an identical PROPERTYKEY struct and
+    comtypes refuses to mix them, so try each until the interface accepts one.
+    """
+    import ctypes
+
+    last = None
+    for mod in modules:
+        k = mod._tagpropertykey()  # noqa: SLF001
+        k.fmtid, k.pid = guid, pid
+        try:
+            return fn(*lead, ctypes.pointer(k), *trail)
+        except ctypes.ArgumentError as exc:
+            last = exc
+    raise last
+
+
 class WpdSource:
     """Real source: iPhone as a WPD device ("Internal Storage" > DCIM). Read calls only."""
 
@@ -55,13 +74,32 @@ class WpdSource:
     def _device_ids(self, mgr):
         import ctypes
 
-        count = ctypes.c_ulong(0)
-        mgr.GetDevices(None, ctypes.byref(count))
-        if count.value == 0:
-            return []
-        arr = (ctypes.c_wchar_p * count.value)()
-        mgr.GetDevices(arr, ctypes.byref(count))
-        return list(arr)
+        # comtypes treats in/out params as plain values and returns the updated ones; the exact
+        # return shape varies by version, so accept the shapes seen and print what came back.
+        def as_count(res) -> int:
+            if isinstance(res, int):
+                return res
+            if isinstance(res, tuple | list):
+                for x in reversed(res):
+                    if isinstance(x, int):
+                        return x
+                return len(res) if res and all(isinstance(x, str) for x in res) else 0
+            return 0
+
+        first = mgr.GetDevices(None, 0)
+        print(f"GetDevices(count query) returned: {first!r}")
+        count = as_count(first)
+        if not count:
+            # The count query came back 0 through comtypes even with a device present
+            # (seen on a real phone), so fall back to a fixed-size buffer.
+            count = 16
+        arr = (ctypes.c_wchar_p * count)()
+        second = mgr.GetDevices(arr, count)
+        print(f"GetDevices(fetch) returned: {second!r}")
+        ids = [s for s in arr if s]
+        if not ids and isinstance(second, tuple | list):
+            ids = [s for s in second if isinstance(s, str) and s]
+        return ids
 
     def _name_and_size(self, obj_id: str) -> tuple[str, int, bool]:
         # WPD_OBJECT_ORIGINAL_FILE_NAME {EF6B490D-5CD8-437A-AFFC-DA8B60EE4A3C},12
@@ -70,17 +108,13 @@ class WpdSource:
         guid = self.GUID("{EF6B490D-5CD8-437A-AFFC-DA8B60EE4A3C}")
         vals = self.props.GetValues(obj_id, None)
 
-        def key(pid: int):
-            k = self.types._tagpropertykey()  # noqa: SLF001
-            k.fmtid, k.pid = guid, pid
-            return k
-
-        name = vals.GetStringValue(key(12))
+        mods = (self.types, self.api)
+        name = call_with_key(mods, guid, 12, vals.GetStringValue)
         try:
-            size = int(vals.GetUnsignedLargeIntegerValue(key(11)))
+            size = int(call_with_key(mods, guid, 11, vals.GetUnsignedLargeIntegerValue))
         except Exception:
             size = 0
-        ctype = vals.GetGuidValue(key(7))
+        ctype = call_with_key(mods, guid, 7, vals.GetGuidValue)
         is_folder = str(ctype).upper() in (
             "{27E2E392-A111-48E0-AB0C-E17705A05F85}",  # WPD_CONTENT_TYPE_FOLDER
             "{99ED0160-17FF-4C44-9D98-1D7A6F941921}",  # WPD_CONTENT_TYPE_FUNCTIONAL_OBJECT
@@ -90,10 +124,11 @@ class WpdSource:
     def _children(self, obj_id: str) -> Iterator[str]:
         enum = self.content.EnumObjects(0, obj_id, None)
         while True:
-            ids, fetched = enum.Next(32)
+            # comtypes returns the output array as ONE string, not a list, so fetch one at a time.
+            ids, fetched = enum.Next(1)
             if not fetched:
                 return
-            yield from ids[:fetched]
+            yield ids if isinstance(ids, str) else ids[0]
 
     def list_files(self) -> Iterator[tuple[str, int]]:
         """Walk storage > DCIM only. Yields paths like DCIM/100APPLE/IMG_0001.HEIC."""
@@ -116,9 +151,10 @@ class WpdSource:
     def read(self, path: str) -> Iterator[bytes]:
         # WPD_RESOURCE_DEFAULT {E81E79BE-34F0-41BF-B53F-F1A06AE87842},0
         res = self.content.Transfer()
-        key = self.types._tagpropertykey()  # noqa: SLF001
-        key.fmtid, key.pid = self.GUID("{E81E79BE-34F0-41BF-B53F-F1A06AE87842}"), 0
-        stream, optimal = res.GetStream(self._ids[path], key, 0, 0)  # STGM_READ = 0
+        rguid = self.GUID("{E81E79BE-34F0-41BF-B53F-F1A06AE87842}")
+        stream, optimal = call_with_key(
+            (self.types, self.api), rguid, 0, res.GetStream, self._ids[path], trail=(0,)
+        )  # mode 0 = STGM_READ
         while True:
             data, got = stream.RemoteRead(min(max(optimal, 65536), 1 << 20))
             if not got:
