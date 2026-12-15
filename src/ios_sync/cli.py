@@ -213,10 +213,19 @@ def run_plan(
 # --------------------------------------------------------------------------- copy
 
 
-def units_for_chunk(device: Device, manifest: Manifest, chunk_id: str) -> tuple[list[Unit], int]:
-    """Units of ``chunk_id`` found on the device, and the number of chunk units missing."""
+def units_for_chunk(
+    device: Device,
+    manifest: Manifest,
+    chunk_id: str,
+    listing: list[DeviceFile] | None = None,
+) -> tuple[list[Unit], int]:
+    """Units of ``chunk_id`` found on the device, and the number of chunk units missing.
+
+    Pass ``listing`` (from preflight) to avoid listing the phone a second time.
+    """
     wanted = {i.unit_id for i in manifest.chunk_items(chunk_id)}
-    found = [u for u in group_units(device.list_files()) if u.unit_id in wanted]
+    source = listing if listing is not None else device.list_files()
+    found = [u for u in group_units(source) if u.unit_id in wanted]
     return found, len(wanted) - len(found)
 
 

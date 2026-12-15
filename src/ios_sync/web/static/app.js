@@ -90,23 +90,48 @@ async function watchScan() {
 async function chunks() {
   view.innerHTML = loading("Chunks", "Loading...");
   const { body } = await api("/api/chunks");
-  view.innerHTML = `<section><h2>Chunks</h2><table><tr><th>Chunk</th><th>Items</th><th>Status</th><th></th></tr>
+  view.innerHTML = `<div id="detail"></div><section><h2>Chunks</h2><table><tr><th>Chunk</th><th>Items</th><th>Status</th><th></th></tr>
     ${body.chunks.map((c) => `<tr><td>${esc(c.chunk_id)}</td><td>${c.items}</td><td>${esc(c.status)}</td>
       <td><button data-run="${esc(c.chunk_id)}">Run</button>
       <button data-report="${esc(c.chunk_id)}">Report</button>
-      <button data-del="${esc(c.chunk_id)}">Deletion</button></td></tr>`).join("")}</table></section>
-    <div id="detail"></div>`;
+      <button data-del="${esc(c.chunk_id)}">Deletion</button></td></tr>`).join("")}</table></section>`;
   view.querySelectorAll("[data-run]").forEach((b) => (b.onclick = () => runChunk(b.dataset.run)));
   view.querySelectorAll("[data-report]").forEach((b) => (b.onclick = () => report(b.dataset.report)));
   view.querySelectorAll("[data-del]").forEach((b) => (b.onclick = () => deletion(b.dataset.del)));
+  if (body.active_job && body.active_job.status === "running") watchJob(body.active_job.chunk_id);
 }
 
-async function runChunk(id) {
+// Show something in the panel at the top of the page and bring it into view.
+function show(html) {
   const d = document.getElementById("detail");
+  d.innerHTML = html;
+  d.scrollIntoView({ behavior: "smooth", block: "start" });
+  return d;
+}
+
+const jobLine = (j) => `${j.status}: ${j.done}/${j.total} ${(j.reasons || []).join("; ")}`;
+
+// Follow a copy job by polling (used when the page is reloaded while a copy is running).
+async function watchJob(id) {
+  const base = `/api/chunks/${encodeURIComponent(id)}`;
+  const { body: j } = await api(base + "/job");
+  if (!j) return;
+  show(`<section><h3>Copying ${esc(id)}</h3><progress id="bar" value="${j.done}" max="${j.total || 1}"></progress>
+    <p id="msg">${j.total ? esc(jobLine(j)) : "Starting: checking the phone and finding this chunk's files (about a minute)..."}</p></section>`);
+  if (j.status === "running") setTimeout(() => watchJob(id), 1500);
+  else document.getElementById("msg").textContent = copyDone(id, j);
+}
+
+const copyDone = (id, j) => j.status === "done" && !(j.reasons || []).length
+  ? `Finished ${id}: ${j.done}/${j.total} copied and verified. Next: click Report to check it, then Deletion.`
+  : `${jobLine(j)} Click Report for details.`;
+
+async function runChunk(id) {
+  show(`<section><h3>Copying ${esc(id)}</h3><p class="wait"><span class="spin"></span> <b>Please wait...</b> Starting: checking the phone and finding this chunk's files. This takes about a minute with a full phone, then the bar starts moving. Keep the phone unlocked.</p></section>`);
   const r = await post(`/api/chunks/${encodeURIComponent(id)}/run`);
-  if (!r.ok) { d.innerHTML = `<section class="bad">${esc(r.body && r.body.detail)}</section>`; return; }
-  d.innerHTML = `<section><h3>Copying ${esc(id)}</h3><progress id="bar" value="0" max="1"></progress>
-    <p id="msg"></p><button id="pause">Pause</button><button id="resume">Resume</button></section>`;
+  if (!r.ok) { show(`<section class="bad">${esc((r.body && r.body.detail) || "Could not start the copy.")}</section>`); return; }
+  show(`<section><h3>Copying ${esc(id)}</h3><progress id="bar" value="0" max="1"></progress>
+    <p id="msg"><span class="spin"></span> Checking the phone and finding this chunk's files (about a minute)...</p><button id="pause">Pause</button><button id="resume">Resume</button></section>`);
   const base = `/api/chunks/${encodeURIComponent(id)}`;
   document.getElementById("pause").onclick = () => post(base + "/pause");
   document.getElementById("resume").onclick = () => post(base + "/resume");
@@ -115,30 +140,31 @@ async function runChunk(id) {
     const j = JSON.parse(e.data);
     const bar = document.getElementById("bar");
     bar.max = j.total || 1; bar.value = j.done || 0;
-    document.getElementById("msg").textContent = `${j.status}: ${j.done}/${j.total} ${(j.reasons || []).join("; ")}`;
+    document.getElementById("msg").textContent = j.status === "done" ? copyDone(id, j) : jobLine(j);
   };
   ["start", "progress", "paused", "resumed", "problem"].forEach((k) => es.addEventListener(k, upd));
   es.addEventListener("done", (e) => { upd(e); es.close(); });
 }
 
 async function report(id) {
+  show(`<section><p class="wait"><span class="spin"></span> <b>Loading report for ${esc(id)}...</b></p></section>`);
   const { body: r } = await api(`/api/chunks/${encodeURIComponent(id)}/report`);
-  document.getElementById("detail").innerHTML = `<section><h3>Verification report: ${esc(id)}</h3>
+  show(`<section><h3>Verification report: ${esc(id)}</h3>
     <p>${r.verified}/${r.total} verified. ${r.clean ? '<b class="ok">No flagged items</b>' : '<b class="bad">Flagged items</b>'}</p>
-    <table>${r.flagged.map((f) => `<tr><td>${esc(f.device_path)}</td><td>${esc(f.state)}</td><td>${esc(f.reason)} ${esc(f.flags.join(", "))}</td></tr>`).join("")}</table></section>`;
+    <table>${r.flagged.map((f) => `<tr><td>${esc(f.device_path)}</td><td>${esc(f.state)}</td><td>${esc(f.reason)} ${esc(f.flags.join(", "))}</td></tr>`).join("")}</table></section>`);
 }
 
 async function deletion(id) {
   const base = `/api/chunks/${encodeURIComponent(id)}`;
   const { body: d } = await api(base + "/deletion");
   const range = d.date_range.first ? `${esc(d.date_range.first)} to ${esc(d.date_range.last)}` : "unknown";
-  document.getElementById("detail").innerHTML = `<section><h3>Guided deletion: ${esc(id)}</h3>
+  show(`<section><h3>Guided deletion: ${esc(id)}</h3>
     <p>${d.safe_count} item(s) safe to delete (${gb(d.safe_bytes)}). Date range: ${range}</p>
     <p><button id="rv">Re-verify now</button> <span id="rvmsg"></span></p>
     <div id="instr">${d.unlocked ? instr(d) : "<i>Delete instructions unlock after a passing re-verify.</i>"}</div>
     <div class="grid">${d.safe_items.map((i) => `<figure><img loading="lazy" src="${i.thumb}" alt=""><figcaption>${esc(i.name)}</figcaption></figure>`).join("")}</div>
     <h4>Keep on phone (${d.keep_on_phone.length})</h4>
-    <ul>${d.keep_on_phone.map((i) => `<li>${esc(i.name)} (${esc(i.state)}) ${esc(i.captured || "")}</li>`).join("")}</ul></section>`;
+    <ul>${d.keep_on_phone.map((i) => `<li>${esc(i.name)} (${esc(i.state)}) ${esc(i.captured || "")}</li>`).join("")}</ul></section>`);
   document.getElementById("rv").onclick = async () => {
     const r = await post(base + "/reverify");
     document.getElementById("rvmsg").textContent = r.body.passed ? "passed" : "FAILED: " + (r.body.failures || []).join("; ");

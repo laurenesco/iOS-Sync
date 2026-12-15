@@ -122,7 +122,7 @@ class JobRunner:
             job.reasons.extend(pre.reasons)
             job.status = "failed"
             return
-        units, missing = cli.units_for_chunk(device, m, cid)
+        units, missing = cli.units_for_chunk(device, m, cid, listing)
         job.total = len(units) + missing
         if missing:
             job.reasons.append(f"{missing} unit(s) of the chunk are not on the phone")
