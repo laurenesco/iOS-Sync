@@ -12,7 +12,7 @@ read-only toward the phone. They never delete, write or move anything on it.
 2. From the repo root, in a venv: `pip install pymobiledevice3 comtypes`
    (these are spike-only and are not project dependencies).
 3. Pick a scratch folder for copies that is NOT inside `Pictures\iPhone` or
-   `Pictures\from_iphone` (the scripts refuse those), for example `C:\Temp\spike-keep`.
+   `Pictures\from_iphone` (the scripts refuse those), for example `C:\Users\laesc\Desktop\tmp`.
 4. Keep the phone unlocked and awake for the whole run.
 
 ## 1. Check the scripts work without a phone (optional)
@@ -25,8 +25,8 @@ read-only toward the phone. They never delete, write or move anything on it.
 On the phone: Settings > Photos > bottom of the screen > **Transfer to Mac or PC** >
 **Keep Originals**. Reconnect the cable, unlock, Trust if asked.
 
-    python spikes/afc_probe.py --count 20 --out C:\Temp\spike-keep\afc --json C:\Temp\spike-keep\afc.json
-    python spikes/wpd_probe.py --count 20 --out C:\Temp\spike-keep\wpd --json C:\Temp\spike-keep\wpd.json
+    python spikes/afc_probe.py --count 20 --out C:\Users\laesc\Desktop\tmp\afc --json C:\Users\laesc\Desktop\tmp\afc.json
+    python spikes/wpd_probe.py --count 20 --out C:\Users\laesc\Desktop\tmp\wpd --json C:\Users\laesc\Desktop\tmp\wpd.json
 
 Use `--list-only` first if you only want the DCIM listing and extension counts.
 
@@ -34,6 +34,8 @@ Use `--list-only` first if you only want the DCIM listing and extension counts.
 
 Same setting, choose **Automatic**. Disconnect and reconnect the cable, then repeat step 2
 with a different scratch folder (for example `C:\Temp\spike-auto`).
+
+    python spikes/afc_probe.py --count 20 --out C:\Users\laesc\Desktop\tmp\afc-auto --json C:\Users\laesc\Desktop\tmp\afc-auto.json
 
 **Afterwards set the phone back to Keep Originals.**
 
