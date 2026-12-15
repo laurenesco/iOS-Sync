@@ -62,6 +62,11 @@ async function watchScan() {
   clearTimeout(scanTimer);
   const { body: p } = await api("/api/scan/progress");
   if (!p || p.status === "idle") { btn.disabled = false; return; }
+  if (!["running", "done", "failed"].includes(p.status)) {
+    btn.disabled = false;
+    out.innerHTML = `<p class="bad"><b>The server does not support this page yet.</b> It is probably still running old code. Stop it (Ctrl+C in its terminal) and start it again: <code>python -m ios_sync.web</code>, then reload this page.</p>`;
+    return;
+  }
   if (p.status === "running") {
     btn.disabled = true;
     const known = p.total != null;
