@@ -1,5 +1,10 @@
 "use strict";
 const view = document.getElementById("view");
+const showError = (msg) => {
+  document.getElementById("view").innerHTML = `<section><h2>Something went wrong</h2><p class="bad">${String(msg).replace(/[<>&]/g, "")}</p><p>Check the terminal running the server, then reload with Ctrl+F5.</p></section>`;
+};
+window.addEventListener("error", (e) => showError(e.message));
+window.addEventListener("unhandledrejection", (e) => showError(e.reason && e.reason.message || e.reason));
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const api = async (url, opts) => {
   const r = await fetch(url, opts);
@@ -113,5 +118,5 @@ async function reconcile() {
 }
 
 const views = { preflight, chunks, events, reconcile };
-document.querySelectorAll("header a").forEach((a) => (a.onclick = () => views[a.dataset.v]()));
-preflight();
+document.querySelectorAll("header a").forEach((a) => (a.onclick = () => views[a.dataset.v]().catch(showError)));
+preflight().catch(showError);
