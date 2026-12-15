@@ -80,6 +80,10 @@ def _thumb_url(dest_path: str | None) -> str | None:
     return "/api/thumb?path=" + quote(dest_path, safe="")
 
 
+# Local single-user app: never let the browser keep a stale copy of the page or script.
+NO_CACHE = {"Cache-Control": "no-store"}
+
+
 def create_app(
     cfg: Config,
     device_factory: Callable[[], Device],
@@ -107,14 +111,14 @@ def create_app(
     # ------------------------------------------------------------------ pages
     @app.get("/", include_in_schema=False)
     def index() -> FileResponse:
-        return FileResponse(STATIC_DIR / "index.html")
+        return FileResponse(STATIC_DIR / "index.html", headers=NO_CACHE)
 
     @app.get("/static/{name}", include_in_schema=False)
     def static_file(name: str) -> FileResponse:
         target = (STATIC_DIR / name).resolve()
         if target.parent != STATIC_DIR.resolve() or not target.is_file():
             raise HTTPException(404)
-        return FileResponse(target)
+        return FileResponse(target, headers=NO_CACHE)
 
     # ------------------------------------------------------------------ pre-flight
     @app.get("/api/preflight")
