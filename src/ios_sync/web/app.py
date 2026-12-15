@@ -12,8 +12,10 @@ import argparse
 import json
 import shutil
 import sqlite3
+import threading
 from collections import Counter
 from collections.abc import Callable, Iterator, Sequence
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -80,21 +82,71 @@ def _thumb_url(dest_path: str | None) -> str | None:
     return "/api/thumb?path=" + quote(dest_path, safe="")
 
 
+class SharedDevice:
+    """One phone connection for the whole app, instead of a new one per request.
+
+    Calling it returns the shared device, connecting on first use. A cheap probe (the first
+    directory entries) detects an unplugged or locked phone; the dead connection is closed and
+    the next call reconnects. ``close()`` runs at shutdown.
+    """
+
+    def __init__(self, factory: Callable[[], Device]) -> None:
+        self._factory = factory
+        self._device: Device | None = None
+        self._lock = threading.Lock()
+
+    def __call__(self) -> Device:
+        with self._lock:
+            if self._device is not None and not self._alive(self._device):
+                self._drop()
+            if self._device is None:
+                self._device = self._factory()
+            return self._device
+
+    def close(self) -> None:
+        with self._lock:
+            self._drop()
+
+    @staticmethod
+    def _alive(device: Device) -> bool:
+        try:
+            next(iter(device.list_files()), None)
+            return True
+        except Exception:  # noqa: BLE001 - any failure means "reconnect"
+            return False
+
+    def _drop(self) -> None:
+        device, self._device = self._device, None
+        close = getattr(device, "close", None)
+        if callable(close):
+            try:
+                close()
+            except Exception:  # noqa: BLE001 - never block shutdown or reconnect
+                pass
+
+
 def create_app(
     cfg: Config,
     device_factory: Callable[[], Device],
     manifest: Manifest | None = None,
 ) -> FastAPI:
-    app = FastAPI(title="ios-sync", docs_url=None, redoc_url=None)
+    shared = SharedDevice(device_factory)
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        yield
+        shared.close()  # release the phone connection on shutdown
+
+    app = FastAPI(title="ios-sync", docs_url=None, redoc_url=None, lifespan=lifespan)
     manifest = manifest or Manifest(cfg.manifest_path)
-    runner = JobRunner(manifest, cfg, device_factory)
+    runner = JobRunner(manifest, cfg, shared)
     state = {"keep_originals_confirmed": False, "reverified": {}}
     app.state.manifest, app.state.runner, app.state.cfg = manifest, runner, cfg
     app.state.ui = state
 
     def get_device() -> Device:
         try:
-            return device_factory()
+            return shared()
         except Exception as exc:
             raise HTTPException(503, f"device unavailable: {exc}") from exc
 
@@ -131,7 +183,7 @@ def create_app(
             "can_start": False,
         }
         try:
-            device = device_factory()
+            device = shared()
             info = device.info()
         except Exception as exc:
             out["gate_reasons"] = [f"device unavailable: {exc}"]

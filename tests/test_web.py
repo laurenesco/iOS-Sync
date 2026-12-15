@@ -305,3 +305,52 @@ def test_thumbnail_size_capped(client) -> None:
     r = client.get("/api/thumb", params={"path": good, "size": 100000})
     assert max(Image.open(BytesIO(r.content)).size) <= 256
 
+
+
+class _CountingDevice:
+    """Stand-in device that records connect/close and can be made to fail its probe."""
+
+    made: list = []
+
+    def __init__(self, phone: Path) -> None:
+        self._inner = FakeDevice(phone)
+        self.closed = False
+        self.dead = False
+        _CountingDevice.made.append(self)
+
+    def info(self):
+        return self._inner.info()
+
+    def list_files(self):
+        if self.dead:
+            raise OSError("phone unplugged")
+        return self._inner.list_files()
+
+    def open(self, path: str):
+        return self._inner.open(path)
+
+    def close(self) -> None:
+        self.closed = True
+
+
+def test_one_phone_connection_is_shared_and_closed_on_shutdown(cfg: Config, phone: Path) -> None:
+
+    _CountingDevice.made = []
+    with TestClient(create_app(cfg, lambda: _CountingDevice(phone))) as c:
+        for _ in range(3):
+            assert c.get("/api/preflight").json()["device_connected"]
+        assert c.post("/api/scan").status_code == 200
+        assert len(_CountingDevice.made) == 1  # not one per request
+        assert not _CountingDevice.made[0].closed
+    assert _CountingDevice.made[0].closed  # closed at shutdown
+
+
+def test_dead_connection_is_replaced(cfg: Config, phone: Path) -> None:
+
+    _CountingDevice.made = []
+    with TestClient(create_app(cfg, lambda: _CountingDevice(phone))) as c:
+        assert c.get("/api/preflight").json()["device_connected"]
+        _CountingDevice.made[0].dead = True  # phone unplugged
+        assert c.get("/api/preflight").json()["device_connected"]  # reconnected
+        assert len(_CountingDevice.made) == 2
+        assert _CountingDevice.made[0].closed and not _CountingDevice.made[1].closed
