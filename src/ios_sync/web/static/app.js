@@ -8,10 +8,14 @@ const api = async (url, opts) => {
   return { ok: r.ok, status: r.status, body };
 };
 const post = (url, data) => api(url, { method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(data || {}) });
+const loading = (title, detail) => `<section><h2>${esc(title)}</h2>
+  <p class="wait"><span class="spin"></span> <b>Please wait...</b> ${esc(detail)}</p></section>`;
 const gb = (n) => (n == null ? "?" : (n / 1024 ** 3).toFixed(1) + " GB");
 
 async function preflight() {
+  view.innerHTML = loading("Pre-flight", "Checking the phone and reading its file list. This takes about 30-60 seconds with a full phone. Keep it unlocked.");
   const { body: p } = await api("/api/preflight");
+  if (!p) { view.innerHTML = `<section><h2>Pre-flight</h2><p class="bad">The server did not answer. Check the terminal for errors and reload.</p></section>`; return; }
   view.innerHTML = `<section><h2>Pre-flight</h2>
     <p>Device: <b class="${p.device_connected ? "ok" : "bad"}">${p.device_connected ? "connected: " + esc(p.device_name) : "not connected"}</b></p>
     <p>Quality gate: <b class="${p.gate_ok ? "ok" : "bad"}">${p.gate_ok === null ? "not run" : p.gate_ok ? "pass" : "HALT"}</b></p>
@@ -21,13 +25,18 @@ async function preflight() {
       Settings &gt; Photos &gt; Transfer to Mac or PC is set to <b>Keep Originals</b></label>
     <p><button id="scan">Scan and plan chunks</button></p><pre id="scanout"></pre></section>`;
   document.getElementById("keep").onchange = (e) => post("/api/preflight/confirm", { confirmed: e.target.checked });
-  document.getElementById("scan").onclick = async () => {
+  document.getElementById("scan").onclick = async (e) => {
+    const btn = e.target, out = document.getElementById("scanout");
+    btn.disabled = true;
+    out.innerHTML = `<span class="spin"></span> Please wait... scanning the phone and planning chunks (about a minute). Do not unplug it.`;
     const r = await post("/api/scan");
-    document.getElementById("scanout").textContent = JSON.stringify(r.body, null, 2);
+    btn.disabled = false;
+    out.textContent = JSON.stringify(r.body, null, 2);
   };
 }
 
 async function chunks() {
+  view.innerHTML = loading("Chunks", "Loading...");
   const { body } = await api("/api/chunks");
   view.innerHTML = `<section><h2>Chunks</h2><table><tr><th>Chunk</th><th>Items</th><th>Status</th><th></th></tr>
     ${body.chunks.map((c) => `<tr><td>${esc(c.chunk_id)}</td><td>${c.items}</td><td>${esc(c.status)}</td>
@@ -94,8 +103,11 @@ async function events() {
 
 async function reconcile() {
   view.innerHTML = `<section><h2>Rescan and reconcile</h2><p><button id="rc">Rescan phone</button></p><pre id="rcout"></pre></section>`;
-  document.getElementById("rc").onclick = async () => {
+  document.getElementById("rc").onclick = async (e) => {
+    e.target.disabled = true;
+    document.getElementById("rcout").innerHTML = `<span class="spin"></span> Please wait... rescanning the phone and re-checking the laptop copies (about a minute). Do not unplug it.`;
     const r = await post("/api/reconcile");
+    e.target.disabled = false;
     document.getElementById("rcout").textContent = (r.body && (r.body.message || JSON.stringify(r.body, null, 2))) || r.status;
   };
 }
